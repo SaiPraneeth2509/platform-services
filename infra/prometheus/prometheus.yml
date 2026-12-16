@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 5s # Short, so brief load tests still get enough data points.
+  evaluation_interval: 5s
+
+scrape_configs:
+  # Prometheus scrapes itself, which proves the pipeline works before the app exists.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
