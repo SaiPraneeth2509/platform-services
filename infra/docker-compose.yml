@@ -1,11 +1,33 @@
 # Local stack for platform-services. Run from the repo root:
-#   docker compose -f infra/docker-compose.yml --profile core --profile monitoring up -d --wait
+#   docker compose -f infra/docker-compose.yml --profile core --profile monitoring up -d --build --wait
 #
 # Passwords here are local development defaults. Ports bind to 127.0.0.1, so
 # nothing is reachable from other machines on the network.
 name: platform-services
 
 services:
+  app:
+    image: platform-app:dev
+    build:
+      context: .. # The repo root, where uv.lock is.
+      dockerfile: app/Dockerfile
+    profiles: [core]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      # The slim image has no curl or wget, so use Python. An error status raises
+      # an exception, which exits non-zero and counts as a failed check.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
   postgres:
     image: postgres:16-bookworm
     profiles: [core]
