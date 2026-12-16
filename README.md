@@ -2,7 +2,7 @@
 
 The common backend services most products need (users, notifications, payments, orders and search), built in Python and grown one release at a time. Each release adds one system design concept, puts it under load until it breaks, and measures the fix.
 
-> **Status:** Phase 0, project setup. No services yet.
+> **Status:** Phase 0, project setup. The local infrastructure runs; no services yet.
 
 ## What this project covers
 
@@ -54,4 +54,23 @@ git clone https://github.com/SaiPraneeth2509/platform-services.git
 cd platform-services
 ```
 
-The one-command local stack (`docker compose up`) arrives in the next release.
+Start the local stack and wait until every container is healthy:
+
+```bash
+docker compose -f infra/docker-compose.yml --profile core --profile monitoring up -d --wait
+```
+
+| Profile | Service | Address |
+| --- | --- | --- |
+| `core` | PostgreSQL | `localhost:5432` (user and database `platform`, password `platform_dev`) |
+| `core` | Redis | `localhost:6379` |
+| `monitoring` | Prometheus | http://localhost:9090 |
+| `monitoring` | Grafana | http://localhost:3000 (`admin` / `admin`) |
+
+These are local development logins, and every port is bound to `127.0.0.1`.
+
+Stop the stack and keep its data (add `-v` to delete the data too):
+
+```bash
+docker compose -f infra/docker-compose.yml --profile "*" down
+```
