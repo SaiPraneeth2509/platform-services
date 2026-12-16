@@ -1,0 +1,8 @@
+# Ignore everything, then allow only what the image needs. New files, including
+# secrets, stay out of the image unless they are added here.
+*
+!pyproject.toml
+!uv.lock
+!app/
+**/__pycache__
+**/.DS_Store

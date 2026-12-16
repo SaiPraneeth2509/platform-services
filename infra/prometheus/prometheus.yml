@@ -3,7 +3,11 @@ global:
   evaluation_interval: 5s
 
 scrape_configs:
-  # Prometheus scrapes itself, which proves the pipeline works before the app exists.
+  - job_name: app
+    static_configs:
+      - targets: ["app:8000"] # The Compose service name.
+
+  # Prometheus also scrapes itself, to show its own health.
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]

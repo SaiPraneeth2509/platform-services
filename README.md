@@ -2,7 +2,7 @@
 
 The common backend services most products need (users, notifications, payments, orders and search), built in Python and grown one release at a time. Each release adds one system design concept, puts it under load until it breaks, and measures the fix.
 
-> **Status:** Phase 0, project setup. The local infrastructure runs; no services yet.
+> **Status:** Phase 0, project setup. The local stack runs with a placeholder app; no services yet.
 
 ## What this project covers
 
@@ -57,11 +57,12 @@ cd platform-services
 Start the local stack and wait until every container is healthy:
 
 ```bash
-docker compose -f infra/docker-compose.yml --profile core --profile monitoring up -d --wait
+docker compose -f infra/docker-compose.yml --profile core --profile monitoring up -d --build --wait
 ```
 
 | Profile | Service | Address |
 | --- | --- | --- |
+| `core` | App | http://localhost:8000 (API docs at `/docs`) |
 | `core` | PostgreSQL | `localhost:5432` (user and database `platform`, password `platform_dev`) |
 | `core` | Redis | `localhost:6379` |
 | `monitoring` | Prometheus | http://localhost:9090 |
