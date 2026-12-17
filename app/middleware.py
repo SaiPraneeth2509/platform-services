@@ -1,4 +1,4 @@
-"""Middleware that gives each request an ID and logs its result."""
+"""Middleware that gives each request an ID, then logs and measures it."""
 
 import time
 import uuid
@@ -6,6 +6,8 @@ import uuid
 import structlog
 from fastapi import Request, Response
 from starlette.middleware.base import RequestResponseEndpoint
+
+from app.metrics import observe_request
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -23,7 +25,7 @@ def resolve_request_id(header: str | None) -> str:
 
 
 async def log_request(request: Request, call_next: RequestResponseEndpoint) -> Response:
-    """Attach a request ID to every log line, then log the outcome and duration."""
+    """Attach a request ID to every log line, then log and measure the request."""
     request_id = resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
     structlog.contextvars.clear_contextvars()
     structlog.contextvars.bind_contextvars(request_id=request_id)
@@ -36,6 +38,8 @@ async def log_request(request: Request, call_next: RequestResponseEndpoint) -> R
         response.headers[REQUEST_ID_HEADER] = request_id
         return response
     finally:
+        seconds = time.perf_counter() - start
+        observe_request(request, status, seconds)
         # Runs on success and on failure. An exception still continues upward,
         # where Uvicorn logs its traceback with the same request ID.
         logger.info(
@@ -43,5 +47,5 @@ async def log_request(request: Request, call_next: RequestResponseEndpoint) -> R
             method=request.method,
             path=request.url.path,
             status=status,
-            duration_ms=round((time.perf_counter() - start) * 1000, 2),
+            duration_ms=round(seconds * 1000, 2),
         )

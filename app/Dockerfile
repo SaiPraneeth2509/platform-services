@@ -24,7 +24,9 @@ RUN useradd --system --no-create-home --uid 10001 app
 
 WORKDIR /srv
 COPY --from=builder /srv/.venv ./.venv
-COPY app ./app
+# Make the code readable by the non-root user below, whatever its permissions are
+# on the machine that builds the image.
+COPY --chmod=755 app ./app
 
 # PYTHONUNBUFFERED sends logs out immediately, so none are lost in a crash.
 ENV PATH="/srv/.venv/bin:$PATH" \
