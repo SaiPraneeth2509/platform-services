@@ -40,6 +40,8 @@ The system starts as a **modular monolith**: one app with one module per service
 ```
 app/         Modular monolith: one package per service module
 gateway/     API gateway in front of every service
+migrations/  Database migrations: one folder per module, one Postgres schema each
+tests/       Tests, including ones that run against a real Postgres
 infra/       Docker Compose, Prometheus and Grafana configuration
 loadtests/   k6 scripts for each release
 docs/        Design notes and baseline numbers
@@ -74,4 +76,12 @@ Stop the stack and keep its data (add `-v` to delete the data too):
 
 ```bash
 docker compose -f infra/docker-compose.yml --profile "*" down
+```
+
+## Development
+
+```bash
+make check     # lint, types, module boundaries and tests; needs Docker running
+make format    # fix formatting and simple lint errors
+make migrate   # apply database migrations to the local Postgres
 ```

@@ -3,8 +3,79 @@ name = "platform-services"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
     "fastapi>=0.168.1",
     "prometheus-client>=0.27.0",
+    "sqlalchemy[asyncio]>=2.1.10",
     "structlog>=26.1.0",
     "uvicorn>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "import-linter>=2.17",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.7",
+    "testcontainers>=4.15.0",
+]
+
+# --- Ruff: formatting and common mistakes ---
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", # Basic style errors and unused or undefined names
+    "I",           # Import order
+    "UP",          # Outdated Python syntax
+    "B",           # Likely bugs
+    "SIM",         # Code that can be simpler
+    "ASYNC",       # Blocking calls inside async functions
+    "T20",         # print() left in code; use the logger
+    "RUF",         # Ruff's own checks
+]
+
+[tool.ruff.lint.per-file-ignores]
+# New migrations import sqlalchemy before they use it.
+"migrations/*/*.py" = ["F401"]
+
+# --- mypy: type errors ---
+[tool.mypy]
+strict = true
+files = ["app", "migrations", "tests"]
+
+# --- pytest ---
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+asyncio_mode = "auto" # async tests and fixtures run without a marker on each one.
+addopts = ["--strict-markers", "--import-mode=importlib"]
+pythonpath = ["."]
+
+# --- import-linter: module boundaries (decision 3) ---
+[tool.importlinter]
+root_package = "app"
+
+[[tool.importlinter.contracts]]
+name = "Service modules do not import each other"
+type = "independence"
+modules = [
+    "app.users",
+    "app.notifications",
+    "app.payments",
+    "app.orders",
+    "app.search",
+]
+
+[[tool.importlinter.contracts]]
+name = "Shared code does not depend on service modules"
+type = "forbidden"
+source_modules = ["app.logging_config", "app.middleware"]
+forbidden_modules = [
+    "app.users",
+    "app.notifications",
+    "app.payments",
+    "app.orders",
+    "app.search",
 ]
