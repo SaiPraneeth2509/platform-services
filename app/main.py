@@ -3,8 +3,13 @@
 from fastapi import FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-app = FastAPI(title="Platform Services")
+from app.logging_config import configure_logging
+from app.middleware import log_request
 
+configure_logging()
+
+app = FastAPI(title="Platform Services")
+app.middleware("http")(log_request) 
 
 @app.get("/health")
 async def health() -> dict[str, str]:
