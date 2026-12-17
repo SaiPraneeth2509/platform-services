@@ -15,7 +15,7 @@ app.middleware("http")(log_request)
 @app.get("/health")
 async def health() -> dict[str, str]:
     """Liveness: is the process working? Checks no dependencies on purpose."""
-    return {"status": "ok"}
+    return {"status": "fine"}
 
 
 @app.get("/metrics", include_in_schema=False)
