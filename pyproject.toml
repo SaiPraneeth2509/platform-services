@@ -71,7 +71,7 @@ modules = [
 [[tool.importlinter.contracts]]
 name = "Shared code does not depend on service modules"
 type = "forbidden"
-source_modules = ["app.logging_config", "app.middleware"]
+source_modules = ["app.logging_config", "app.metrics", "app.middleware"]
 forbidden_modules = [
     "app.users",
     "app.notifications",
