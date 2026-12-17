@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request: # Every push to a branch that has an open PR.
+  push:
+    branches: [main] # Again after merging, to confirm main itself works.
+
+# The checks only read code, so give them no permission to change the repo.
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the run for the old one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check: # The name GitHub shows, and the one to require in branch protection.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to an exact commit, because a tag can be moved to
+      # different code later.
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15" # Same as app/Dockerfile.
+
+      - name: Install packages
+        run: uv sync --locked
+
+      - name: Lint and formatting
+        run: make lint
+
+      # !cancelled() runs a check even if an earlier one failed, so one run
+      # shows every problem.
+      - name: Types
+        if: ${{ !cancelled() }}
+        run: make types
+
+      - name: Module boundaries
+        if: ${{ !cancelled() }}
+        run: make boundaries
+
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: make test
