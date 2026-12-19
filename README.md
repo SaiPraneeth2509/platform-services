@@ -42,7 +42,7 @@ app/         Modular monolith: one package per service module
 gateway/     API gateway in front of every service
 migrations/  Database migrations: one folder per module, one Postgres schema each
 tests/       Tests, including ones that run against a real Postgres
-infra/       Docker Compose, Prometheus and Grafana configuration
+infra/       Docker Compose, Prometheus, Grafana and Toxiproxy configuration
 loadtests/   k6 scripts for each release
 docs/        Design notes and baseline numbers
 ```
@@ -69,6 +69,7 @@ docker compose -f infra/docker-compose.yml --profile core --profile monitoring u
 | `core` | Redis | `localhost:6379` |
 | `monitoring` | Prometheus | http://localhost:9090 |
 | `monitoring` | Grafana | http://localhost:3000 (`admin` / `admin`) |
+| `faults` | Toxiproxy | http://localhost:8474 (API), `localhost:15432` (PostgreSQL), `localhost:16379` (Redis) |
 
 These are local development logins, and every port is bound to `127.0.0.1`.
 
@@ -76,6 +77,29 @@ Stop the stack and keep its data (add `-v` to delete the data too):
 
 ```bash
 docker compose -f infra/docker-compose.yml --profile "*" down
+```
+
+## Injecting faults
+
+[Toxiproxy](https://github.com/Shopify/toxiproxy) sits in front of PostgreSQL and Redis and can slow or break their connections. Only clients that connect through ports `15432` and `16379` are affected. The app does not use the proxy by default.
+
+Start it along with the core services:
+
+```bash
+docker compose -f infra/docker-compose.yml --profile core --profile faults up -d --wait
+```
+
+Add a toxic, here 500 ms of latency on Redis responses:
+
+```bash
+docker exec platform-services-toxiproxy-1 /toxiproxy-cli toxic add -n slow -t latency -a latency=500 redis
+```
+
+See the active toxics, then remove it:
+
+```bash
+docker exec platform-services-toxiproxy-1 /toxiproxy-cli inspect redis
+docker exec platform-services-toxiproxy-1 /toxiproxy-cli toxic remove -n slow redis
 ```
 
 ## Development

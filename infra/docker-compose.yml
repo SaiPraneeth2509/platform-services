@@ -126,6 +126,35 @@ services:
           cpus: "1.0"
           memory: 512M
 
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    profiles: [faults] # Starts only when you want to inject faults.
+    # Setting command replaces the image's default, so -host must be repeated.
+    # Without it the API listens on localhost inside the container only.
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    ports:
+      - "127.0.0.1:8474:8474" # API
+      - "127.0.0.1:15432:15432" # Postgres through the proxy
+      - "127.0.0.1:16379:16379" # Redis through the proxy
+    volumes:
+      - ./toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # The image has no shell, so this must be CMD, not CMD-SHELL.
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25" # It only forwards bytes.
+          memory: 64M
+
 volumes:
   postgres-data:
   redis-data:
