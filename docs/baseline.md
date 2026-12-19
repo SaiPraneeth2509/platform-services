@@ -71,3 +71,18 @@ for r in 1000 2000 3000 4000 5000 5500 6000 7000; do
   sleep 30
 done
 ```
+
+## Fault injection check (Toxiproxy)
+
+2026-12-18. `psql` connecting to Postgres through Toxiproxy (`localhost:15432`) and running `select 1`, with and without a 500 ms latency toxic on Postgres's replies.
+
+| | Query (`\timing`) | Whole command (`time`) |
+| --- | --- | --- |
+| No toxic | 1.2 ms | 0.03 s (0.16 s on the first, cold run) |
+| 500 ms toxic | 508 ms | 2.62 s |
+
+- The query paid the delay once, because it is one round trip.
+- The whole command paid it about 5 times: about 4 round trips to connect (session start, encryption, password exchange), then the query.
+- Connecting cost about four times as much as the query. This is the reason for a connection pool: reused connections pay only the query's round trip. Rerun this test after Users v0 adds a pool.
+
+Redis through the proxy (`localhost:16379`, no toxic): about 0.8 ms average with `redis-cli --latency`.
