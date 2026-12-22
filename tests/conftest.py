@@ -6,6 +6,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
@@ -16,12 +17,30 @@ MODULES_WITH_MIGRATIONS = ["users"]
 
 
 @pytest.fixture
-async def client() -> AsyncIterator[AsyncClient]:
+async def client(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[AsyncClient]:
     """Calls the app directly in memory, without starting a server."""
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("JWT_SECRET", "test-only-" + "x" * 64)
     # A crash in an endpoint should come back as a 500, as it would for a real user.
     transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    # ASGITransport doesn't run startup and shutdown, so run the lifespan here.
+    # That creates the engine and the session factory, as the real server does.
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=transport, base_url="http://test") as client,
+    ):
         yield client
+    await _delete_all_users(database_url)
+
+
+async def _delete_all_users(database_url: str) -> None:
+    # Requests commit for real, so remove their rows before the next test.
+    engine = create_async_engine(database_url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        await connection.execute(text("TRUNCATE users.users"))
+    await engine.dispose()
 
 
 @pytest.fixture(scope="session")
