@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     AfterValidator,
@@ -56,3 +56,18 @@ class SignUpResponse(BaseModel):
     email: str
     display_name: str
     created_at: datetime
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email
+    # Only an upper limit, which caps hashing work. No minimum: if sign-up's
+    # rules change later, older accounts must still be able to log in.
+    password: Annotated[str, Field(max_length=128)]
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int  # seconds
