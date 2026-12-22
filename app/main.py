@@ -1,15 +1,35 @@
 """Entry point: creates the FastAPI app and its operational endpoints."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from app.config import load_settings
+from app.db import create_engine, create_sessionmaker
 from app.logging_config import configure_logging
 from app.middleware import log_request
+from app.users.router import router as users_router
 
 configure_logging()
 
-app = FastAPI(title="Platform Services")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Runs once at startup (before the yield) and once at shutdown (after it)."""
+    settings = load_settings()
+    engine = create_engine(settings.database_url)
+    app.state.settings = settings
+    app.state.sessionmaker = create_sessionmaker(engine)
+    yield
+    # Close the pooled connections cleanly, so Postgres isn't left with dead ones.
+    await engine.dispose()
+
+
+app = FastAPI(title="Platform Services", lifespan=lifespan)
 app.middleware("http")(log_request)
+app.include_router(users_router)
 
 
 @app.get("/health")
