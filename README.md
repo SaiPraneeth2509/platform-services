@@ -56,6 +56,13 @@ git clone https://github.com/SaiPraneeth2509/platform-services.git
 cd platform-services
 ```
 
+Create your `.env` with a random token-signing secret. Git ignores `.env`, so the secret is never committed:
+
+```bash
+cp .env.example .env
+sed -i '' "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env  # on Linux: sed -i "..."
+```
+
 Start the local stack and wait until every container is healthy:
 
 ```bash
