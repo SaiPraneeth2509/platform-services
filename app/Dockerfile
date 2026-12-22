@@ -27,6 +27,9 @@ COPY --from=builder /srv/.venv ./.venv
 # Make the code readable by the non-root user below, whatever its permissions are
 # on the machine that builds the image.
 COPY --chmod=755 app ./app
+# The migrations, so the same image can run them (the migrate service in Compose).
+COPY --chmod=755 alembic.ini ./
+COPY --chmod=755 migrations ./migrations
 
 # PYTHONUNBUFFERED sends logs out immediately, so none are lost in a crash.
 ENV PATH="/srv/.venv/bin:$PATH" \
