@@ -2,6 +2,9 @@
 
 import os
 from dataclasses import dataclass
+from typing import Annotated
+
+from fastapi import Depends, Request
 
 # HS256 is only as strong as its key. The design asks for at least 32 random
 # bytes, which is 64 characters when written as hex (2 characters per byte).
@@ -33,3 +36,13 @@ def load_settings() -> Settings:
             "Generate one with: openssl rand -hex 32"
         )
     return Settings(database_url=_require("DATABASE_URL"), jwt_secret=jwt_secret)
+
+
+def get_settings(request: Request) -> Settings:
+    """The settings loaded at startup (see lifespan in app/main.py)."""
+    settings: Settings = request.app.state.settings
+    return settings
+
+
+# Routes and dependencies declare `settings: SettingsDep` to read them.
+SettingsDep = Annotated[Settings, Depends(get_settings)]
