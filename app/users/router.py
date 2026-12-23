@@ -1,12 +1,13 @@
 """HTTP endpoints for the users module."""
 
 from fastapi import APIRouter, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from uuid_utils.compat import uuid7
 
 from app.config import SettingsDep
 from app.db import SessionDep
+from app.users.auth import CurrentUserId, unauthorized
 from app.users.models import User
 from app.users.passwords import (
     DUMMY_HASH,
@@ -16,9 +17,11 @@ from app.users.passwords import (
 )
 from app.users.schemas import (
     LoginRequest,
+    ProfileResponse,
     SignUpRequest,
     SignUpResponse,
     TokenResponse,
+    UpdateProfileRequest,
 )
 from app.users.tokens import LIFETIME, create_access_token
 
@@ -99,3 +102,33 @@ async def log_in(
         access_token=create_access_token(user.id, settings.jwt_secret),
         expires_in=int(LIFETIME.total_seconds()),
     )
+
+
+@router.get("/users/me", response_model=ProfileResponse)
+async def get_profile(user_id: CurrentUserId, session: SessionDep) -> User:
+    # Looks up by primary key, the cheapest query there is.
+    user = await session.get(User, user_id)
+    if user is None:
+        # A valid token for a user that no longer exists: treated like a bad
+        # token, since the caller can't be authenticated as anyone.
+        raise unauthorized()
+    return user
+
+
+@router.patch("/users/me", response_model=ProfileResponse)
+async def update_profile(
+    body: UpdateProfileRequest, user_id: CurrentUserId, session: SessionDep
+) -> User:
+    # One UPDATE ... RETURNING: changes the row and reads it back in a single
+    # round trip. updated_at uses the database clock, like created_at.
+    result = await session.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(display_name=body.display_name, updated_at=func.now())
+        .returning(User)
+    )
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise unauthorized()
+    await session.commit()
+    return user
