@@ -89,3 +89,16 @@ forbidden_modules = [
     "app.orders",
     "app.search",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Only the users module uses its internals"
+type = "protected"
+# Public: router (mounted by app.main) and auth (the dependency other modules
+# will use to require a login). Everything else is internal.
+protected_modules = [
+    "app.users.models",
+    "app.users.passwords",
+    "app.users.schemas",
+    "app.users.tokens",
+]
+allowed_importers = ["app.users"]
