@@ -15,7 +15,7 @@ from app.users.tokens import read_user_id
 _bearer = HTTPBearer(auto_error=False)
 
 
-def _unauthorized() -> HTTPException:
+def unauthorized() -> HTTPException:
     # One response for every failure, so a caller can't tell an expired token
     # from a forged one. WWW-Authenticate says which scheme to use.
     return HTTPException(
@@ -30,11 +30,11 @@ async def current_user_id(
     settings: SettingsDep,
 ) -> uuid.UUID:
     if credentials is None:
-        raise _unauthorized()
+        raise unauthorized()
     try:
         return read_user_id(credentials.credentials, settings.jwt_secret)
     except jwt.InvalidTokenError:
-        raise _unauthorized() from None
+        raise unauthorized() from None
 
 
 # Routes declare `user_id: CurrentUserId` to require a valid token.
