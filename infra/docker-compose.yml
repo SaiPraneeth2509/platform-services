@@ -8,6 +8,7 @@ name: platform-services
 services:
   app:
     image: platform-app:dev
+    pull policy: never # Built here from the Dockerfile, never pulled.
     build:
       context: .. # The repo root, where uv.lock is.
       dockerfile: app/Dockerfile
@@ -44,6 +45,9 @@ services:
   # Runs once on `up`, applies any new migrations, then exits.
   migrate:
     image: platform-app:dev # Same image as app, built by the app service.
+    # It's in no registry, so never try to pull it (that printed "pull access
+    # denied" on a first run). Compose starts this after app's image is built.
+    pull_policy: never
     profiles: [core]
     command: ["alembic", "-n", "users", "upgrade", "head"]
     environment:
