@@ -58,6 +58,20 @@ class SignUpResponse(BaseModel):
     created_at: datetime
 
 
+class ProfileResponse(SignUpResponse):
+    # Everything sign-up returns, plus when the profile last changed.
+    updated_at: datetime
+
+
+class UpdateProfileRequest(BaseModel):
+    # extra="forbid" turns {"email": ...} into a 422 instead of silently
+    # ignoring it, so a client can't believe it changed the email.
+    model_config = ConfigDict(extra="forbid")
+
+    # Required: the only field that can change, so an empty body is an error.
+    display_name: DisplayName
+
+
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
