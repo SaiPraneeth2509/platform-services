@@ -8,7 +8,7 @@ name: platform-services
 services:
   app:
     image: platform-app:dev
-    pull policy: never # Built here from the Dockerfile, never pulled.
+    pull_policy: never # Built here from the Dockerfile, never pulled.
     build:
       context: .. # The repo root, where uv.lock is.
       dockerfile: app/Dockerfile
