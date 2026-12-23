@@ -2,7 +2,7 @@
 
 The common backend services most products need (users, notifications, payments, orders and search), built in Python and grown one release at a time. Each release adds one system design concept, puts it under load until it breaks, and measures the fix.
 
-> **Status:** Phase 0, project setup. The local stack runs with a placeholder app; no services yet.
+> **Status:** Users v0: sign-up, login and profile endpoints. The other services are planned.
 
 ## What this project covers
 
@@ -56,6 +56,13 @@ git clone https://github.com/SaiPraneeth2509/platform-services.git
 cd platform-services
 ```
 
+Create your `.env` with a random token-signing secret. Git ignores `.env`, so the secret is never committed:
+
+```bash
+cp .env.example .env
+sed -i '' "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env  # on Linux: sed -i "..."
+```
+
 Start the local stack and wait until every container is healthy:
 
 ```bash
@@ -72,6 +79,23 @@ docker compose -f infra/docker-compose.yml --profile core --profile monitoring u
 | `faults` | Toxiproxy | http://localhost:8474 (API), `localhost:15432` (PostgreSQL), `localhost:16379` (Redis) |
 
 These are local development logins, and every port is bound to `127.0.0.1`.
+
+## Try the Users API
+
+With the stack running, sign up, log in, and read your profile. The token lasts 60 minutes.
+
+```bash
+curl -s -X POST localhost:8000/v1/users -H 'Content-Type: application/json' \
+  -d '{"email": "ana@example.com", "password": "correct horse battery", "display_name": "Ana"}'
+
+TOKEN=$(curl -s -X POST localhost:8000/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"email": "ana@example.com", "password": "correct horse battery"}' \
+  | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
+
+curl -s localhost:8000/v1/users/me -H "Authorization: Bearer $TOKEN"
+```
+
+Change your display name with `PATCH /v1/users/me`. Every endpoint, with request and response shapes, is listed at http://localhost:8000/docs.
 
 Stop the stack and keep its data (add `-v` to delete the data too):
 

@@ -8,12 +8,26 @@ name: platform-services
 services:
   app:
     image: platform-app:dev
+    pull policy: never # Built here from the Dockerfile, never pulled.
     build:
       context: .. # The repo root, where uv.lock is.
       dockerfile: app/Dockerfile
     profiles: [core]
     ports:
       - "127.0.0.1:8000:8000"
+    # JWT_SECRET comes from .env in the repo root, which is never committed.
+    # Without it the app stops at startup and says what's missing.
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      # Inside Compose, Postgres is reached by its service name, not localhost.
+      # This overrides any DATABASE_URL in .env, which is for tools on your Mac.
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_dev}@postgres:5432/${POSTGRES_DB:-platform}
+    depends_on:
+      # Start only after the migrations have finished without errors.
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       # The slim image has no curl or wget, so use Python. An error status raises
       # an exception, which exits non-zero and counts as a failed check.
@@ -27,6 +41,20 @@ services:
         limits:
           cpus: "1.0"
           memory: 512M
+
+  # Runs once on `up`, applies any new migrations, then exits.
+  migrate:
+    image: platform-app:dev # Same image as app, built by the app service.
+    # It's in no registry, so never try to pull it (that printed "pull access
+    # denied" on a first run). Compose starts this after app's image is built.
+    pull_policy: never
+    profiles: [core]
+    command: ["alembic", "-n", "users", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_dev}@postgres:5432/${POSTGRES_DB:-platform}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   postgres:
     image: postgres:16-bookworm
