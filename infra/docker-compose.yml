@@ -36,10 +36,17 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+    # Come back after a crash, such as being killed for using too much memory.
+    # Without this, one bad burst of logins left the app down until restarted.
+    restart: unless-stopped
+    # One whole core, not "1 CPU's worth of time" (cpus: "1.0"). With a time
+    # quota, argon2's 4 threads used it up on 4 cores in ~25 ms and the whole
+    # container was paused until the next 100 ms period: a 59 ms check took
+    # 208 ms (docs/baseline.md, Users v0). Pinned, they take turns on one core.
+    cpuset: "2"
     deploy:
       resources:
         limits:
-          cpus: "1.0"
           memory: 512M
 
   # Runs once on `up`, applies any new migrations, then exits.
