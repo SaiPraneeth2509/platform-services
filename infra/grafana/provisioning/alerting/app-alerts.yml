@@ -1,0 +1,107 @@
+# Alert rules for the app, loaded when Grafana starts. They show on Grafana's
+# Alerting page (http://localhost:3000/alerting/list). No email or chat is set
+# up, so nothing is sent anywhere.
+#
+# Each rule has three steps: A asks Prometheus for a number, B keeps its latest
+# value, and C compares it with a threshold. The rule fires when C is true.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: app
+    folder: Platform services
+    interval: 10s # How often the rules are checked.
+    rules:
+      # The OOM kill in docs/incidents went unnoticed until k6 reported errors.
+      # Restarts are now automatic (restart: unless-stopped), which makes them
+      # easy to miss: this makes each one visible.
+      - uid: app-restarted
+        title: App restarted
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              # The time the app's process started. It changes on every restart.
+              expr: changes(process_start_time_seconds{job="app"}[5m])
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+              refId: C
+        for: 0s # A restart is worth knowing about at once.
+        # While the app is down there's no data. "App down" covers that.
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: The app restarted in the last 5 minutes. Check `docker compose logs app` for the cause, such as an out-of-memory kill.
+        labels: { severity: warning }
+
+      # For a crash the restart policy doesn't fix, or a manual stop.
+      - uid: app-down
+        title: App down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: prometheus
+            model:
+              # Prometheus sets up to 0 when it can't scrape the app.
+              expr: up{job="app"}
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: lt, params: [1] } }]
+              refId: C
+        for: 30s # Longer than a normal restart takes, so a restart alone doesn't fire it.
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: Prometheus can't reach the app.
+        labels: { severity: critical }
+
+      # The early warning for the incident's cause: memory near the limit.
+      - uid: app-memory-high
+        title: App memory above 80% of its limit
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: prometheus
+            model:
+              # The app's memory as a share of its 512 MiB limit. Keep the
+              # number in step with memory: in infra/docker-compose.yml.
+              expr: process_resident_memory_bytes{job="app"} / (512 * 1024 * 1024)
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [0.8] } }]
+              refId: C
+        for: 30s # Ignores a brief spike; a lasting climb fires.
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: The app uses over 80% of its 512 MiB. At 100% the kernel kills it.
+        labels: { severity: warning }
