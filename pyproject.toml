@@ -47,7 +47,7 @@ select = [
 # --- mypy: type errors ---
 [tool.mypy]
 strict = true
-files = ["app", "migrations", "tests"]
+files = ["app", "loadtests", "migrations", "tests"]
 
 # --- pytest ---
 [tool.pytest.ini_options]
