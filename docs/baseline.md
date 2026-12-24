@@ -95,7 +95,7 @@ The starting point for Users v1. Same machine and method as above: open model, 6
 | --- | --- |
 | Date | 2026-12-24 |
 | Commit | `a12348c` |
-| App | 1 Uvicorn worker, `cpus: "1.0"` (a CPU-time quota), 512 MB; pool 5 + 10 |
+| App | 1 Uvicorn worker, 512 MB; pool 5 + 10. Before the fix: `cpus: "1.0"` (a CPU-time quota). After: pinned with `cpuset: "2"` |
 | Data | 1,000 seeded users (`loadtests/users_seed.py`) |
 | Scripts | `loadtests/users_login.js`, `users_profile.js`, `users_mixed.js` |
 
@@ -133,6 +133,40 @@ At 16 logins/s, k6's profile p95 (372 ms) is left out: requests that failed at o
 - **Login: memory, then CPU.** Each argon2 check allocates 64 MiB. Login holds its pooled connection while checking, so up to 15 run at once: 960 MiB against a 512 MiB limit. The kernel kills the app, and with no `restart:` policy it stays down.
 - **CPU throttling.** `cpus: "1.0"` is a quota, not a core. argon2's 4 lanes spend it across several cores, then the whole container waits for the next 100 ms period. One check: 208 ms quota-limited, 59 ms pinned to one core. Even at 2–3 logins/s, p95 misses the 200 ms target.
 - **Reads share the CPU with logins.** Threads keep argon2 off the event loop but add no CPU, so 4 logins/s raise profile p95 from 2.79 ms to 61.5 ms.
+
+## After the login fix
+
+2026-12-24, 12:02–12:25. The app was changed in three ways: at most one argon2 check runs at a time (an anyio `CapacityLimiter`), the app is pinned to one core (`cpuset`) instead of a CPU-time quota, and `restart: unless-stopped` is set. Same machine and scripts. The app was never restarted during these runs.
+
+Unloaded login: about 60 ms, steady (before: medians of 104–194 ms).
+
+| Login target/s | Served/s | p50 | p95 | p99 | Failed |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 2 | 113 ms | 117 ms | 120 ms | 0% |
+| 3 | 3 | 113 ms | 117 ms | 122 ms | 0% |
+| 4 | 4 | 90 ms | 99 ms | 104 ms | 0% |
+| 6 | 6 | 68 ms | 71 ms | 76 ms | 0% |
+| 8 | 8 | 63 ms | 65 ms | 69 ms | 0% |
+| 12 | 12 | 60 ms | 63 ms | 71 ms | 0% |
+| 16 | 16 | 59 ms | 111 ms | 124 ms | 0% |
+| 20 | ~16.4 | 6.8 s | 12.0 s | 12.1 s | 0% (23 dropped) |
+
+| Profile target/s | Served/s | p50 | p95 | p99 | Dropped |
+| --- | --- | --- | --- | --- | --- |
+| 500 | 500 | 1.3 ms | 2.3 ms | 13.9 ms | 0 |
+| 1,000 | 1,000 | 0.7 ms | 1.05 ms | 59 ms | 0 |
+| 2,000 | ~1,629 | 296 ms | 927 ms | 1.49 s | 22,259 |
+
+| Mixed: logins/s with 500 reads/s | Profile p95 | Login p95 | Failed | Profile dropped |
+| --- | --- | --- | --- | --- |
+| 4 | 75 ms | 87 ms | 0% | 0 |
+| 8 | 79 ms | 86 ms | 0% | 0 |
+| 16 | 8.3 s | 8.7 s | 0% | 68% |
+
+- **Login now meets its target:** p95 65 ms at 8/s (before: 22.3 s, 95% failed). It tops out at about 16/s, as the design predicted, and past that it slows down instead of crashing.
+- **Low rates are slower than middle ones** (113 ms at 2/s, 60 ms at 12/s): a pinned core that is often idle takes time to wake, as with `/health` above.
+- **Still open: logins slow reads down.** They share one core, so 4–8 logins/s raise profile p95 from 2.3 ms to 75–79 ms, and 16 logins/s leave no room for reads. This is the measured starting point for a later release: more cores, or argon2 moved off the app's core.
+- The `/health` baseline above was measured with the old CPU quota. `/health` is single-threaded, so pinning should barely change it, but rerun it before comparing.
 
 ## Fault injection check, with the pool
 
