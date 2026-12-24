@@ -80,6 +80,9 @@ docker compose -f infra/docker-compose.yml --profile core --profile monitoring u
 
 These are local development logins, and every port is bound to `127.0.0.1`.
 
+Grafana also loads three alert rules for the app (restarted, down, memory above 80% of its limit). They show at http://localhost:3000/alerting/list; nothing is sent by email or chat.
+
+
 ## Try the Users API
 
 With the stack running, sign up, log in, and read your profile. The token lasts 60 minutes.
