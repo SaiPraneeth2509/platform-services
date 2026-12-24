@@ -83,6 +83,78 @@ done
 
 - The query paid the delay once, because it is one round trip.
 - The whole command paid it about 5 times: about 4 round trips to connect (session start, encryption, password exchange), then the query.
-- Connecting cost about four times as much as the query. This is the reason for a connection pool: reused connections pay only the query's round trip. Rerun this test after Users v0 adds a pool.
+- Connecting cost about four times as much as the query. This is the reason for a connection pool: reused connections pay only the query's round trip. Rerun after Users v0 added a pool: see the Users v0 section below.
 
 Redis through the proxy (`localhost:16379`, no toxic): about 0.8 ms average with `redis-cli --latency`.
+
+# Baseline: Users v0
+
+The starting point for Users v1. Same machine and method as above: open model, 60 s per rate, 30 s between runs, one k6 run at a time.
+
+| | |
+| --- | --- |
+| Date | 2026-12-24 |
+| Commit | `a12348c` |
+| App | 1 Uvicorn worker, `cpus: "1.0"` (a CPU-time quota), 512 MB; pool 5 + 10 |
+| Data | 1,000 seeded users (`loadtests/users_seed.py`) |
+| Scripts | `loadtests/users_login.js`, `users_profile.js`, `users_mixed.js` |
+
+## Login (`POST /v1/auth/login`)
+
+| Target/s | Succeeded | p50 | p95 | Failed | App |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 120 of 120 | 227 ms | 238 ms | 0% | running |
+| 3 | 180 of 180 | 178 ms | 228 ms | 0% | running |
+| 4 | 56 of 185 | 47.8 s | 60 s (k6 timeout) | 70% | OOM-killed |
+| 6 | 17 of 360 | — | 16.5 s | 95% | OOM-killed |
+| 8 | 25 of 478 | — | 22.3 s | 95% | OOM-killed |
+
+At 4/s the app was killed a few seconds after the run ended (k6 stops waiting after 60 s, but the app keeps working through its backlog), so the first 6/s run hit a dead app and was rerun.
+
+## Get profile (`GET /v1/users/me`)
+
+| Target/s | Served/s | p50 | p95 | p99 | Failed | Dropped |
+| --- | --- | --- | --- | --- | --- | --- |
+| 500 | 500 | 1.4 ms | 2.79 ms | 19.2 ms | 0 | 0 |
+| 1,000 | 1,000 | 0.8 ms | 0.9 ms | 52.4 ms | 0 | 0 |
+| 2,000 | ~1,546 | 313 ms | 961 ms | 1.55 s | 0 | 27,218 |
+
+## Mixed: get profile at 500/s plus logins
+
+| Logins/s | Profile p95 | Login p95 | Profile failed | App |
+| --- | --- | --- | --- | --- |
+| 4 | 61.5 ms | 102 ms | 0% | running |
+| 16 | — | 33.5 s | 94% | OOM-killed |
+
+At 16 logins/s, k6's profile p95 (372 ms) is left out: requests that failed at once count as 0 s and pull it down.
+
+## Bottleneck
+
+- **Login: memory, then CPU.** Each argon2 check allocates 64 MiB. Login holds its pooled connection while checking, so up to 15 run at once: 960 MiB against a 512 MiB limit. The kernel kills the app, and with no `restart:` policy it stays down.
+- **CPU throttling.** `cpus: "1.0"` is a quota, not a core. argon2's 4 lanes spend it across several cores, then the whole container waits for the next 100 ms period. One check: 208 ms quota-limited, 59 ms pinned to one core. Even at 2–3 logins/s, p95 misses the 200 ms target.
+- **Reads share the CPU with logins.** Threads keep argon2 off the event loop but add no CPU, so 4 logins/s raise profile p95 from 2.79 ms to 61.5 ms.
+
+## Fault injection check, with the pool
+
+2026-12-24. A second app container connected to Postgres through Toxiproxy, `GET /v1/users/me` six times in a row, with a 100 ms latency toxic on Postgres's replies. Each 100 ms is about one round trip.
+
+| | One GET /me | Round trips |
+| --- | --- | --- |
+| No toxic | ~1.7 ms | — |
+| Toxic, warm pool | ~520 ms (some 620–740 ms) | ~5 |
+| Toxic, first request after a restart | ~1,790 ms | ~18 (connecting) |
+
+- The pool works: only the first request pays the ~1.3 s of connecting. The 2026-12-18 check above predicted this.
+- But a pooled read makes 5 round trips, not 1. Postgres's statement log shows `BEGIN; ROLLBACK` from `pool_pre_ping`, then `BEGIN; SELECT; ROLLBACK` for the read. Only the `SELECT` is needed. This is where Users v1 starts.
+- The slower 620–740 ms requests probably landed on a pooled connection that hadn't run the query yet, so asyncpg had to prepare it first. Not confirmed.
+
+## How to rerun
+
+```bash
+uv run --env-file .env python loadtests/users_seed.py
+for r in 2 3 4 6 8; do k6 run -e RATE=$r loadtests/users_login.js | tee /tmp/users-login-$r.txt; sleep 20; docker compose -f infra/docker-compose.yml --profile core up -d --wait app; sleep 10; done
+for r in 500 1000 2000; do k6 run -e RATE=$r loadtests/users_profile.js | tee /tmp/users-profile-$r.txt; sleep 30; done
+for lr in 4 16; do k6 run -e LOGIN_RATE=$lr loadtests/users_mixed.js | tee /tmp/users-mixed-$lr.txt; sleep 20; docker compose -f infra/docker-compose.yml --profile core up -d --wait app; sleep 10; done
+```
+
+The 20 s wait before restarting gives a dying app time to be killed, so the next run doesn't start against a dead app.
