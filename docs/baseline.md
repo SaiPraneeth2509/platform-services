@@ -62,6 +62,27 @@ The app's single CPU: it peaked near 1 core in Grafana, and throughput stopped r
 - Low-rate latency is higher than mid-rate latency, because the idle machine is slow to respond. Compare releases at the same rates.
 - Open question: what causes the pauses about every 10 seconds? Suspects are the Docker health check and Python garbage collection.
 
+## Rerun with the app pinned (`cpuset`)
+
+2026-12-24, 15:02–15:15, commit `372f541`. The fix in PR #12 replaced the app's 1-CPU quota (`cpus: "1.0"`) with pinning to one core (`cpuset`). This rerun checks whether that changed `/health`. Same machine, script and rates, 30 s between runs. It ran in a separate copy of the stack on other ports, with the app pinned to core 5 instead of core 2, while the main stack sat idle.
+
+| Target/s | Achieved/s | p50 | p95 | p99 | Dropped | Errors | p99 before |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 100 | 1.58 ms | 2.13 ms | 2.83 ms | 0 | 0 | 2.79 ms |
+| 1,000 | 1,000 | 0.68 ms | 0.82 ms | 2.07 ms | 0 | 0 | 1.55 ms |
+| 2,000 | 2,000 | 0.34 ms | 0.39 ms | 0.92 ms | 0 | 0 | 2.66 ms |
+| 3,000 | 3,000 | 0.31 ms | 0.49 ms | 5.97 ms | 0 | 0 | 5.67 ms |
+| 4,000 | 4,000 | 0.33 ms | 0.91 ms | 52.6 ms | 0 | 0 | 36.0 ms |
+| 5,000 | 4,991 | 0.33 ms | 13.7 ms | 87.3 ms | 0.2% | 0 | 112 ms |
+| 5,500 | 5,474 | 1.39 ms | 29.4 ms | 91.5 ms | 0.5% | 0 | 100 ms |
+| 6,000 | 5,812 | 58.0 ms | 88.8 ms | 112 ms | 3.1% | 0 | 105 ms |
+| 7,000 | 5,590 | 78.4 ms | 103 ms | 138 ms | 20% | 0 | 137 ms |
+
+- **The baseline is unchanged: 2,000 requests/s**, p99 0.9 ms. 3,000/s is still borderline (p99 6.0 ms, just over 5 ms).
+- **Maximum throughput is about the same:** about 5,800/s, against about 5,900/s before.
+- **6,000/s is now past the limit, not just near it:** p50 58 ms against 2.5 ms before, and 3.1% dropped against 1.3%. One run each, so this may be run-to-run variation. If not, a likely reason is that the app's helper threads now share its one core instead of using spare cores.
+- As expected: `/health` runs on one thread, so the quota's cuts to multi-threaded work, which slowed argon2, barely affect it. Later releases can compare with either table.
+
 ## How to rerun
 
 ```bash
@@ -166,7 +187,7 @@ Unloaded login: about 60 ms, steady (before: medians of 104–194 ms).
 - **Login now meets its target:** p95 65 ms at 8/s (before: 22.3 s, 95% failed). It tops out at about 16/s, as the design predicted, and past that it slows down instead of crashing.
 - **Low rates are slower than middle ones** (113 ms at 2/s, 60 ms at 12/s): a pinned core that is often idle takes time to wake, as with `/health` above.
 - **Still open: logins slow reads down.** They share one core, so 4–8 logins/s raise profile p95 from 2.3 ms to 75–79 ms, and 16 logins/s leave no room for reads. This is the measured starting point for a later release: more cores, or argon2 moved off the app's core.
-- The `/health` baseline above was measured with the old CPU quota. `/health` is single-threaded, so pinning should barely change it, but rerun it before comparing.
+- The `/health` baseline above was first measured with the old CPU quota. Rerun with the app pinned: unchanged at 2,000/s, maximum about 5,800/s. See "Rerun with the app pinned" in the `/health` section.
 
 ## Fault injection check, with the pool
 
