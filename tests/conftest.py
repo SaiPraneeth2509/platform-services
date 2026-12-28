@@ -6,10 +6,12 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.redis import RedisContainer
 
 from app.main import app
 
@@ -18,11 +20,12 @@ MODULES_WITH_MIGRATIONS = ["users"]
 
 @pytest.fixture
 async def client(
-    database_url: str, monkeypatch: pytest.MonkeyPatch
+    database_url: str, redis_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[AsyncClient]:
     """Calls the app directly in memory, without starting a server."""
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("JWT_SECRET", "test-only-" + "x" * 64)
+    monkeypatch.setenv("REDIS_URL", redis_url)
     # A crash in an endpoint should come back as a 500, as it would for a real user.
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     # ASGITransport doesn't run startup and shutdown, so run the lifespan here.
@@ -33,6 +36,7 @@ async def client(
     ):
         yield client
     await _delete_all_users(database_url)
+    await _delete_all_cached(redis_url)
 
 
 async def _delete_all_users(database_url: str) -> None:
@@ -41,6 +45,23 @@ async def _delete_all_users(database_url: str) -> None:
     async with engine.begin() as connection:
         await connection.execute(text("TRUNCATE users.users"))
     await engine.dispose()
+
+
+async def _delete_all_cached(redis_url: str) -> None:
+    # Cached profiles would outlive the users deleted above.
+    redis = Redis.from_url(redis_url)
+    await redis.flushdb()
+    await redis.aclose()
+
+
+@pytest.fixture(scope="session")
+def redis_url() -> Iterator[str]:
+    """A throwaway Redis container."""
+    # Same image as infra/docker-compose.yml.
+    with RedisContainer("redis:8-alpine") as redis:
+        host = redis.get_container_host_ip()
+        port = redis.get_exposed_port(6379)
+        yield f"redis://{host}:{port}/0"
 
 
 @pytest.fixture(scope="session")

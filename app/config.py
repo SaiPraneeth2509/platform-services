@@ -15,6 +15,7 @@ MIN_JWT_SECRET_LENGTH = 64
 class Settings:
     database_url: str
     jwt_secret: str
+    redis_url: str
 
 
 def _require(name: str) -> str:
@@ -35,7 +36,11 @@ def load_settings() -> Settings:
             "(32 random bytes as hex). "
             "Generate one with: openssl rand -hex 32"
         )
-    return Settings(database_url=_require("DATABASE_URL"), jwt_secret=jwt_secret)
+    return Settings(
+        database_url=_require("DATABASE_URL"),
+        jwt_secret=jwt_secret,
+        redis_url=_require("REDIS_URL"),
+    )
 
 
 def get_settings(request: Request) -> Settings:

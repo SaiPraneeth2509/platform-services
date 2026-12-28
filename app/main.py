@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from app.cache import create_redis
 from app.config import load_settings
 from app.db import create_engine, create_sessionmaker
 from app.logging_config import configure_logging
@@ -22,9 +23,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_engine(settings.database_url)
     app.state.settings = settings
     app.state.sessionmaker = create_sessionmaker(engine)
+    app.state.redis = create_redis(settings.redis_url)
     yield
-    # Close the pooled connections cleanly, so Postgres isn't left with dead ones.
+    # Close the pooled connections cleanly, so Postgres and Redis aren't left
+    # with dead ones.
     await engine.dispose()
+    await app.state.redis.aclose()
 
 
 app = FastAPI(title="Platform Services", lifespan=lifespan)

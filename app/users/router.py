@@ -5,8 +5,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from uuid_utils.compat import uuid7
 
+from app.cache import RedisDep
 from app.config import SettingsDep
 from app.db import SessionDep
+from app.users import cache
 from app.users.auth import CurrentUserId, unauthorized
 from app.users.models import User
 from app.users.passwords import (
@@ -105,19 +107,35 @@ async def log_in(
 
 
 @router.get("/users/me", response_model=ProfileResponse)
-async def get_profile(user_id: CurrentUserId, session: SessionDep) -> User:
+async def get_profile(
+    user_id: CurrentUserId, session: SessionDep, redis: RedisDep
+) -> Response:
+    # Cache-aside: Redis first, Postgres on a miss (docs/design/users-v1.md).
+    cached = await cache.get_profile(redis, user_id)
+    if cached is not None:
+        # Stored below from ProfileResponse, so it's already the right JSON.
+        # Sending the bytes as they are, without building the model again, is
+        # most of what a hit saves.
+        return Response(cached, media_type="application/json")
+
     # Looks up by primary key, the cheapest query there is.
     user = await session.get(User, user_id)
     if user is None:
         # A valid token for a user that no longer exists: treated like a bad
-        # token, since the caller can't be authenticated as anyone.
+        # token, since the caller can't be authenticated as anyone. Nothing is
+        # cached, so a user created later isn't hidden behind a cached "no".
         raise unauthorized()
-    return user
+    profile_json = ProfileResponse.model_validate(user).model_dump_json().encode()
+    await cache.set_profile(redis, user_id, profile_json)
+    return Response(profile_json, media_type="application/json")
 
 
 @router.patch("/users/me", response_model=ProfileResponse)
 async def update_profile(
-    body: UpdateProfileRequest, user_id: CurrentUserId, session: SessionDep
+    body: UpdateProfileRequest,
+    user_id: CurrentUserId,
+    session: SessionDep,
+    redis: RedisDep,
 ) -> User:
     # One UPDATE ... RETURNING: changes the row and reads it back in a single
     # round trip. updated_at uses the database clock, like created_at.
@@ -131,4 +149,5 @@ async def update_profile(
     if user is None:
         raise unauthorized()
     await session.commit()
+    await cache.delete_profile(redis, user_id)
     return user

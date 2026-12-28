@@ -24,6 +24,9 @@ services:
       # Inside Compose, Postgres is reached by its service name, not localhost.
       # This overrides any DATABASE_URL in .env, which is for tools on your Mac.
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_dev}@postgres:5432/${POSTGRES_DB:-platform}
+      # The profile cache. No depends_on for Redis: the app works without it,
+      # only slower.
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       # Start only after the migrations have finished without errors.
       migrate:
@@ -91,10 +94,11 @@ services:
   redis:
     image: redis:8-alpine
     profiles: [core]
-    # maxmemory sits below the container limit, so Redis rejects writes with an
-    # error instead of being killed by the kernel. noeviction because Redis
-    # will also hold a queue, and evicting queued jobs would lose them silently.
-    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+        # maxmemory sits below the container limit, so Redis makes room instead of
+    # being killed by the kernel. volatile-lru makes room by evicting only keys
+    # with a TTL: cached profiles always have one, and a future job queue's keys
+    # won't, so queued jobs are never lost (docs/design/users-v1.md).
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
