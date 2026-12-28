@@ -213,3 +213,71 @@ for lr in 4 16; do k6 run -e LOGIN_RATE=$lr loadtests/users_mixed.js | tee /tmp/
 ```
 
 The 20 s wait before restarting gives a dying app time to be killed, so the next run doesn't start against a dead app.
+
+# Baseline: Users v1
+
+Users v1 caches profile reads in Redis (cache-aside, 5-minute TTL). Same machine and method as above: open model, 60 s per rate, 30 s between runs, one k6 run at a time.
+
+| | |
+| --- | --- |
+| Date | 2026-12-28 |
+| Commit | `522a0d8` for the ceiling, `31f189e` for the Redis fault runs |
+| App | 1 Uvicorn worker, 512 MB, pinned with `cpuset: "2"`; pool 5 + 10; Redis timeouts 100 ms |
+| Redis | 128 MB, `volatile-lru` |
+| Data | 1,000 seeded users, and the profile test now reads all of them (Users v0 read 50) |
+| Script | `loadtests/users_profile.js` |
+
+## Get profile (`GET /v1/users/me`)
+
+Hits and misses are from the app's `users_profile_cache_total` counter. CPU is from `docker stats` (100% = one core), median over each run's 60 s of load.
+
+| Target/s | Served/s | p50 | p95 | p99 | Dropped | Hit ratio | App CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 500 | 500 | 1.30 ms | 1.74 ms | 3.69 ms | 0 | 96.7% (cold) | 69% |
+| 1,000 | 1,000 | 0.78 ms | 0.87 ms | 1.99 ms | 0 | 100% | 71% |
+| 1,500 | 1,500 | 0.51 ms | 0.72 ms | 21.3 ms | 0 | 98.9% | 69% |
+| 2,000 | 2,000 | 0.50 ms | 1.12 ms | 79.8 ms | 0 | 100% | 89% |
+| 2,500 | ~2,497 | 6.1 ms | 84.9 ms | 157 ms | 198 | 98.9% | 108% |
+| 3,000 | ~2,652 | 178 ms | 219 ms | 284 ms | 20,910 | 100% | 108% |
+| 3,500 | ~2,543 | 187 ms | 224 ms | 306 ms | 57,412 | 98.9% | 108% |
+
+0 failed requests at every rate. Postgres stayed under 3% CPU and Redis at 1–2%.
+
+Before the cache, with the same 1,000-user script (2026-12-26): p95 46.9 ms at 1,500/s, and a maximum of about 1,605/s.
+
+- **The maximum moved from about 1,605/s to about 2,500–2,650/s.** The app's core is still the limit, but a hit costs it about 0.38 ms, against about 0.62 ms for a database read.
+- **Hit ratio 99.4% once warm.** It dips to 98.9% in every other run because each run reads all 1,000 users within a few seconds, so their copies expire together 5 minutes later, in the middle of the run after next.
+- **Past the maximum there are no errors.** k6 drops what the app can't take.
+
+## Redis down and Redis slow
+
+2026-12-28, 10:14–10:18. The app's `REDIS_URL` pointed at Toxiproxy (`redis://toxiproxy:16379/0`) through a Compose override file, 500/s.
+
+| | p50 | p95 | p99 | Served | Dropped | Cache errors |
+| --- | --- | --- | --- | --- | --- | --- |
+| Redis down (proxy disabled) | 1.57 ms | 1.92 ms | 6.97 ms | 30,002 of 30,002 | 0 | 2 per read |
+| Redis slow (500 ms latency) | 204 ms | 226 ms | 276 ms | 30,001 of 30,001 | 0 | 2 per read |
+
+- Both had 0 failed requests: every read fell back to Postgres.
+- Slow costs about 200 ms per read: the `GET` and the `SET` each wait out the 100 ms timeout.
+- **Before `31f189e`, Redis slow took reads down.** A miss held its Postgres connection while its `SET` waited out the timeout, so the 15 connections served only about 150 misses/s. At 500/s that gave p95 10.5 s, with 24,222 of 30,000 reads dropped. (Measured in a scratch copy on another core; same setup.) The fix returns the connection before the cache write.
+
+## How to rerun
+
+```bash
+for r in 500 1000 1500 2000 2500 3000 3500; do k6 run -e RATE=$r loadtests/users_profile.js | tee /tmp/v1-profile-$r.txt; sleep 30; done
+```
+
+Redis faults: point the app at the proxy, then check it took effect. `toxiproxy` depends on Postgres and Redis, which are in the `core` profile, so every command that names it needs `--profile core` too. If the app still talks to Redis directly, the runs show cache hits and test nothing.
+
+```bash
+printf 'services:\n  app:\n    environment:\n      REDIS_URL: redis://toxiproxy:16379/0\n' > /tmp/redis-via-proxy.yml
+docker compose -f infra/docker-compose.yml -f /tmp/redis-via-proxy.yml --profile core --profile monitoring --profile faults up -d --wait
+docker exec platform-services-app-1 printenv REDIS_URL   # must be redis://toxiproxy:16379/0
+T="docker exec platform-services-toxiproxy-1 /toxiproxy-cli"
+$T toggle redis; k6 run -e RATE=500 loadtests/users_profile.js; $T toggle redis
+$T toxic add -n slow -t latency -a latency=500 redis; k6 run -e RATE=500 loadtests/users_profile.js; $T toxic remove -n slow redis
+docker compose -f infra/docker-compose.yml --profile core --profile monitoring up -d --wait   # back to direct Redis
+docker compose -f infra/docker-compose.yml --profile core --profile faults stop toxiproxy
+rm /tmp/redis-via-proxy.yml
+```

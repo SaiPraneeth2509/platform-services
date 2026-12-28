@@ -20,7 +20,9 @@ USER_ID = uuid.UUID("01a29a6f-9156-7373-8983-51a7cbe9d8e6")
 @pytest.fixture
 async def whoami() -> AsyncIterator[AsyncClient]:
     app = FastAPI()
-    app.state.settings = Settings(database_url="unused", jwt_secret=SECRET)
+    app.state.settings = Settings(
+        database_url="unused", jwt_secret=SECRET, redis_url="unused"
+    )
 
     @app.get("/whoami")
     async def who(user_id: CurrentUserId) -> dict[str, str]:
