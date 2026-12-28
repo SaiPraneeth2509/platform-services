@@ -126,6 +126,10 @@ async def get_profile(
         # cached, so a user created later isn't hidden behind a cached "no".
         raise unauthorized()
     profile_json = ProfileResponse.model_validate(user).model_dump_json().encode()
+    # Give the database connection back before the cache write. If Redis is
+    # slow, the write waits up to its timeout, and holding a connection that
+    # long lets the pool's 15 connections serve only about 150 misses/s.
+    await session.close()
     await cache.set_profile(redis, user_id, profile_json)
     return Response(profile_json, media_type="application/json")
 

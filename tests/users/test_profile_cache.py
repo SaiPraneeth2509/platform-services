@@ -12,6 +12,7 @@ from redis.asyncio import Redis
 
 from app.cache import create_redis
 from app.main import app
+from app.users import cache
 
 ANA = {"email": "ana@example.com", "password": "correct horse battery"}
 # Nothing listens on port 1, so every command fails at once.
@@ -117,3 +118,23 @@ async def test_reads_and_updates_work_when_redis_is_unreachable(
     assert update.status_code == 200
     # The read's GET and SET, and the update's DEL.
     assert cache_count("error") == errors + 3
+
+
+async def test_a_miss_returns_its_database_connection_before_writing_the_cache(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers = await sign_up_and_log_in(client)
+    engine = app.state.sessionmaker.kw["bind"]
+    in_use: list[int] = []
+
+    async def record_connections_in_use(*args: object) -> None:
+        # Stands in for the cache write, which can wait up to its timeout.
+        in_use.append(engine.pool.checkedout())
+
+    monkeypatch.setattr(cache, "set_profile", record_connections_in_use)
+
+    response = await client.get("/v1/users/me", headers=headers)
+
+    assert response.status_code == 200
+    # 0: no connection is held while Redis is slow (docs/design/users-v1.md).
+    assert in_use == [0]
