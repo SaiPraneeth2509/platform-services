@@ -94,7 +94,7 @@ services:
   redis:
     image: redis:8-alpine
     profiles: [core]
-        # maxmemory sits below the container limit, so Redis makes room instead of
+    # maxmemory sits below the container limit, so Redis makes room instead of
     # being killed by the kernel. volatile-lru makes room by evicting only keys
     # with a TTL: cached profiles always have one, and a future job queue's keys
     # won't, so queued jobs are never lost (docs/design/users-v1.md).

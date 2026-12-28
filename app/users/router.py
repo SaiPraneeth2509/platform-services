@@ -149,5 +149,7 @@ async def update_profile(
     if user is None:
         raise unauthorized()
     await session.commit()
+    # After the commit, never before: a read in between would cache the old row
+    # again, and it would stay for a whole TTL.
     await cache.delete_profile(redis, user_id)
     return user

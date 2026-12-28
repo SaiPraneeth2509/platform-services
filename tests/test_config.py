@@ -7,7 +7,7 @@ SECRET = "x" * 64
 REDIS = "redis://cache:6379/0"
 
 
-def test_reads_every_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reads_every_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", URL)
     monkeypatch.setenv("JWT_SECRET", SECRET)
     monkeypatch.setenv("REDIS_URL", REDIS)
