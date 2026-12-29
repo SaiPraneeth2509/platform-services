@@ -1,16 +1,24 @@
 """HTTP endpoints for the users module."""
 
+import uuid
+from datetime import UTC, datetime
+
+import structlog
 from fastapi import APIRouter, HTTPException, Response, status
+from prometheus_client import Counter
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from uuid_utils.compat import uuid7
 
 from app.cache import RedisDep
 from app.config import SettingsDep
 from app.db import SessionDep
-from app.users import cache
-from app.users.auth import CurrentUserId, unauthorized
-from app.users.models import User
+from app.users import cache, revocation
+from app.users.auth import CurrentCaller, CurrentUserId, unauthorized
+from app.users.models import LoginSession, RefreshToken, User
 from app.users.passwords import (
     DUMMY_HASH,
     hash_password,
@@ -20,14 +28,34 @@ from app.users.passwords import (
 from app.users.schemas import (
     LoginRequest,
     ProfileResponse,
+    RefreshRequest,
     SignUpRequest,
     SignUpResponse,
     TokenResponse,
     UpdateProfileRequest,
 )
-from app.users.tokens import LIFETIME, create_access_token
+from app.users.tokens import (
+    LIFETIME,
+    SESSION_LIFETIME,
+    create_access_token,
+    hash_refresh_token,
+    new_refresh_token,
+)
 
 router = APIRouter(prefix="/v1", tags=["users"])
+logger: structlog.stdlib.BoundLogger = structlog.get_logger()
+
+# Exposed as users_refreshes_total{result="rotated|reuse|invalid"}. Any reuse
+# means a refresh token was probably stolen (docs/design/users-v2.md).
+REFRESHES = Counter(
+    "users_refreshes",
+    "Refresh-token swaps, by result.",
+    labelnames=["result"],
+)
+# Each result starts at 0, so the first reuse fires the alert (see the same
+# lines in app/users/cache.py).
+for _result in ("rotated", "reuse", "invalid"):
+    REFRESHES.labels(_result)
 
 # Postgres's error code for a unique-constraint violation.
 UNIQUE_VIOLATION = "23505"
@@ -94,16 +122,153 @@ async def log_in(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # The only moment the plain password is available, so the only chance to
+        # The only moment the plain password is available, so the only chance to
     # upgrade a hash made with older settings.
     if needs_rehash(user.password_hash):
         user.password_hash = await hash_password(body.password)
-        await session.commit()
 
-    return TokenResponse(
-        access_token=create_access_token(user.id, settings.jwt_secret),
-        expires_in=int(LIFETIME.total_seconds()),
+    # A new session for this device, with its first refresh token.
+    login = LoginSession(
+        id=uuid7(),
+        user_id=user.id,
+        expires_at=datetime.now(UTC) + SESSION_LIFETIME,
     )
+    session.add(login)
+    # The session row must exist before the token that points to it.
+    await session.flush()
+    refresh_token = new_refresh_token()
+    session.add(
+        RefreshToken(token_hash=hash_refresh_token(refresh_token), session_id=login.id)
+    )
+    await session.commit()
+
+    return _token_pair(user.id, login.id, refresh_token, settings.jwt_secret)
+
+
+def _token_pair(
+    user_id: uuid.UUID, session_id: uuid.UUID, refresh_token: str, secret: str
+) -> TokenResponse:
+    return TokenResponse(
+        access_token=create_access_token(user_id, session_id, secret),
+        expires_in=int(LIFETIME.total_seconds()),
+        refresh_token=refresh_token,
+    )
+
+
+@router.post(
+    "/auth/refresh",
+    response_model=TokenResponse,
+    responses={status.HTTP_401_UNAUTHORIZED: {"description": "Token not usable"}},
+)
+async def refresh(
+    body: RefreshRequest, session: SessionDep, settings: SettingsDep, redis: RedisDep
+) -> TokenResponse:
+    # FOR UPDATE locks the token and its session until the commit, so two
+    # refreshes with the same token take turns: the second sees it replaced.
+    result = await session.execute(
+        select(RefreshToken, LoginSession)
+        .join(LoginSession, RefreshToken.session_id == LoginSession.id)
+        .where(RefreshToken.token_hash == hash_refresh_token(body.refresh_token))
+        .with_for_update()
+    )
+    row = result.one_or_none()
+    # Every failure is the same 401, so a thief can't tell whether reuse was
+    # spotted.
+    if row is None:
+        REFRESHES.labels("invalid").inc()
+        raise unauthorized()
+    token, login = row
+    if login.revoked_at is not None or login.expires_at <= datetime.now(UTC):
+        REFRESHES.labels("invalid").inc()
+        raise unauthorized()
+
+    if token.replaced_at is not None:
+        # Reuse: this token was already swapped. Either a thief or the user
+        # holds a stolen copy, and the server can't tell which, so the session
+        # ends for both.
+        await _revoke_sessions(session, [login.id], "reuse")
+        await session.commit()
+        REFRESHES.labels("reuse").inc()
+        logger.warning(
+            "refresh_token_reused", session_id=str(login.id), user_id=str(login.user_id)
+        )
+        try:
+            await revocation.record(redis, [login.id])
+        except RedisError:
+            # The refresh token is dead (Postgres). The session's access
+            # tokens work until they expire, at most 15 minutes. Logged, so
+            # it's visible.
+            logger.error("reuse_not_recorded_in_redis", session_id=str(login.id))
+        raise unauthorized()
+
+    # Rotation: retire this token, then issue the next one. In this order,
+    # because only one current token per session is allowed.
+    await session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.token_hash == token.token_hash)
+        .values(replaced_at=func.now())
+    )
+    new_token = new_refresh_token()
+    session.add(
+        RefreshToken(token_hash=hash_refresh_token(new_token), session_id=login.id)
+    )
+    await session.commit()
+    REFRESHES.labels("rotated").inc()
+    return _token_pair(login.user_id, login.id, new_token, settings.jwt_secret)
+
+
+async def _revoke_sessions(
+    session: AsyncSession, session_ids: list[uuid.UUID], reason: str
+) -> None:
+    # COALESCE keeps the first revocation's time and reason, so revoking again
+    # changes nothing. That makes a retry after a 503 safe.
+    await session.execute(
+        update(LoginSession)
+        .where(LoginSession.id.in_(session_ids))
+        .values(
+            revoked_at=func.coalesce(LoginSession.revoked_at, func.now()),
+            revoked_reason=func.coalesce(LoginSession.revoked_reason, reason),
+        )
+    )
+
+
+async def _record_or_503(redis: Redis, session_ids: list[uuid.UUID]) -> None:
+    # Postgres has the revocation already, so the refresh token is dead. If
+    # Redis didn't take it, the access token would still work: say so with a
+    # 503 instead of pretending, and let the client retry.
+    try:
+        await revocation.record(redis, session_ids)
+    except RedisError:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="logout incomplete, retry"
+        ) from None
+
+
+@router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def log_out(caller: CurrentCaller, session: SessionDep, redis: RedisDep) -> None:
+    """Ends this device's session: its access token fails from the next request."""
+    await _revoke_sessions(session, [caller.session_id], "logout")
+    await session.commit()
+    await _record_or_503(redis, [caller.session_id])
+
+
+@router.post("/auth/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+async def log_out_everywhere(
+    caller: CurrentCaller, session: SessionDep, redis: RedisDep
+) -> None:
+    """Ends every session of this user, on every device."""
+    # Sessions past expires_at can't be refreshed, and their access tokens
+    # expired long ago, so they're left alone.
+    result = await session.execute(
+        select(LoginSession.id).where(
+            LoginSession.user_id == caller.user_id,
+            LoginSession.expires_at > func.now(),
+        )
+    )
+    session_ids = list(result.scalars())
+    await _revoke_sessions(session, session_ids, "logout_all")
+    await session.commit()
+    await _record_or_503(redis, session_ids)
 
 
 @router.get("/users/me", response_model=ProfileResponse)

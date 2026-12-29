@@ -84,4 +84,13 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
-    expires_in: int  # seconds
+    expires_in: int  # seconds, for the access token
+    # Swapped at POST /v1/auth/refresh for a new pair. Each works only once.
+    refresh_token: str
+
+
+class RefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Ours are 43 characters. The limit only stops oversized input early.
+    refresh_token: Annotated[str, Field(min_length=1, max_length=128)]

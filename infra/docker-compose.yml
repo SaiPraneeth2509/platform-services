@@ -97,8 +97,21 @@ services:
     # maxmemory sits below the container limit, so Redis makes room instead of
     # being killed by the kernel. volatile-lru makes room by evicting only keys
     # with a TTL: cached profiles always have one, and a future job queue's keys
-    # won't, so queued jobs are never lost (docs/design/users-v1.md).
-    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    # won't, so queued jobs are never lost (docs/design/users-v1.md). The
+    # revoked-sessions list has no TTL for the same reason (users-v2.md).
+    # appendonly: every write goes to a log on disk, flushed each second, so a
+    # crash loses at most about 1 s. Snapshots alone could lose up to an hour,
+    # and a lost revocation would let a logged-out token work again.
+    command:
+      - redis-server
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - volatile-lru
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
     ports:
       - "127.0.0.1:6379:6379"
     volumes:

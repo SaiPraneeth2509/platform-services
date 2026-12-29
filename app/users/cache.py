@@ -26,6 +26,11 @@ CACHE_RESULTS = Counter(
     labelnames=["result"],
 )
 
+# Each result starts at 0. Otherwise a label appears only when it first goes
+# up, already at 1, and Prometheus's increase() would miss that first one.
+for _result in ("hit", "miss", "error"):
+    CACHE_RESULTS.labels(_result)
+
 
 def _key(user_id: uuid.UUID) -> str:
     # v1 is the version of the stored format, not the release. Change it if
