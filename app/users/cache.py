@@ -25,7 +25,6 @@ CACHE_RESULTS = Counter(
     "Profile cache lookups and writes, by result.",
     labelnames=["result"],
 )
-
 # Each result starts at 0. Otherwise a label appears only when it first goes
 # up, already at 1, and Prometheus's increase() would miss that first one.
 for _result in ("hit", "miss", "error"):

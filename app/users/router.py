@@ -122,7 +122,7 @@ async def log_in(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-        # The only moment the plain password is available, so the only chance to
+    # The only moment the plain password is available, so the only chance to
     # upgrade a hash made with older settings.
     if needs_rehash(user.password_hash):
         user.password_hash = await hash_password(body.password)

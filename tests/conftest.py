@@ -45,6 +45,7 @@ async def _delete_all_users(database_url: str) -> None:
     engine = create_async_engine(database_url, poolclass=NullPool)
     async with engine.begin() as connection:
         await connection.execute(text("TRUNCATE users.users CASCADE"))
+    await engine.dispose()
 
 
 async def _delete_all_cached(redis_url: str) -> None:

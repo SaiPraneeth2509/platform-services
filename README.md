@@ -85,7 +85,7 @@ Grafana also loads three alert rules for the app (restarted, down, memory above 
 
 ## Try the Users API
 
-With the stack running, sign up, log in, and read your profile. The token lasts 60 minutes.
+With the stack running, sign up, log in, and read your profile. The access token lasts 15 minutes.
 
 ```bash
 curl -s -X POST localhost:8000/v1/users -H 'Content-Type: application/json' \
