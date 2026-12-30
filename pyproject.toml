@@ -101,6 +101,7 @@ protected_modules = [
     "app.users.cache",
     "app.users.models",
     "app.users.passwords",
+    "app.users.revocation",
     "app.users.schemas",
     "app.users.tokens",
 ]

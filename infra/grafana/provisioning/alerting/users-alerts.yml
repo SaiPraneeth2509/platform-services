@@ -1,0 +1,114 @@
+# Alert rules for the users module: Redis trouble, stolen refresh tokens, and
+# the profile cache's hit ratio (docs/design/users-v2.md, "Metrics"). Same
+# three-step shape as app-alerts.yml: A asks Prometheus, B keeps the latest
+# value, C compares it with a threshold.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: users
+    folder: Platform services
+    interval: 10s
+    rules:
+      # Redis failing shows up in two counters: the profile cache's errors and
+      # the revocation check's fallbacks to Postgres. Nothing breaks for users,
+      # which is exactly why it needs an alert: reads get slower and the
+      # revocation check moves its load onto Postgres.
+      - uid: users-redis-errors
+        title: Redis errors in the users module
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 120, to: 0 }
+            datasourceUid: prometheus
+            model:
+              # The app creates every result at 0 when it starts. "or vector(0)"
+              # covers the moments before Prometheus has scraped it once.
+              expr: >-
+                (sum(increase(users_profile_cache_total{result="error"}[1m])) or vector(0))
+                + (sum(increase(users_revocation_checks_total{result="fallback"}[1m])) or vector(0))
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+              refId: C
+        for: 1m # A single timeout under load is noise; a minute of errors isn't.
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: Redis calls are failing. Reads are served from Postgres, so they still work but cost more. Check `docker compose ps redis` and its logs.
+        labels: { severity: warning }
+
+      # A retired refresh token came back: probably stolen. The session was
+      # revoked automatically; this makes sure a person hears about it.
+      - uid: users-refresh-token-reused
+        title: Refresh token reused
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: sum(increase(users_refreshes_total{result="reuse"}[5m])) or vector(0)
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+              refId: C
+        for: 0s # Every one is worth knowing about.
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: A refresh token was used after it had been swapped, and its session was revoked. The app log has a refresh_token_reused line with the session and user IDs.
+        labels: { severity: critical }
+
+      # With the cache cold or broken, every read costs a database session
+      # again (about 0.62 ms instead of 0.38 ms), and nothing else would say so.
+      - uid: users-cache-hit-ratio-low
+        title: Profile cache hit ratio below 90%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              # No reads at all gives 0/0, which isn't below anything, so a
+              # quiet app doesn't fire. Redis down shows as errors, not
+              # misses: the Redis errors alert covers that.
+              expr: >-
+                sum(rate(users_profile_cache_total{result="hit"}[5m]))
+                / sum(rate(users_profile_cache_total{result=~"hit|miss"}[5m]))
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: lt, params: [0.9] } }]
+              refId: C
+        # Longer than a cold start: 1,000 users warm up in seconds, and the
+        # v1 load test's lowest 5-minute window was about 96%.
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: Under 90% of profile reads are served from Redis. Every miss costs a database read.
+        labels: { severity: warning }

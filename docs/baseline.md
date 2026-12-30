@@ -281,3 +281,60 @@ docker compose -f infra/docker-compose.yml --profile core --profile monitoring u
 docker compose -f infra/docker-compose.yml --profile core --profile faults stop toxiproxy
 rm /tmp/redis-via-proxy.yml
 ```
+
+# Baseline: Users v2
+
+Users v2 adds sessions, refresh tokens and logout. Every request with a token now checks a Redis sorted set (`users:v2:revoked_sessions`, one `ZSCORE`) before the profile cache, and falls back to Postgres if Redis fails. Same machine and method as above.
+
+| | |
+| --- | --- |
+| Date | 2026-12-29, 23:30–23:57 EST |
+| Commit | `537d5eb` |
+| App | 1 Uvicorn worker, 512 MB, pinned with `cpuset: "2"`; pool 5 + 10; Redis timeouts 100 ms |
+| Redis | 128 MB, `volatile-lru`, AOF on (`appendfsync everysec`) |
+| Data | 1,000 seeded users; each run's setup logs all of them in, creating 1,000 sessions |
+| Script | `loadtests/users_profile.js` |
+
+## Get profile (`GET /v1/users/me`)
+
+Hits and misses are from `users_profile_cache_total`, and checks from `users_revocation_checks_total`. CPU is from `docker stats` (100% = one core), median over the run's 60 s of load; it was recorded for the 1,500/s rerun only.
+
+| Target/s | Served/s | p50 | p95 | p99 | Dropped | Hit ratio | App CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 500 | 500 | 1.33 ms | 1.89 ms | 5.13 ms | 0 | 96.7% (cold) | — |
+| 1,000 | 1,000 | 0.78 ms | 0.88 ms | 2.01 ms | 0 | 100% | — |
+| 1,500 | 1,500 | 0.55 ms | 7.64 ms | 61.5 ms | 0 | 98.9% | — |
+| 1,500 (rerun, cold cache) | ~1,499 | 0.56 ms | 19.96 ms | 455 ms | 75 | 98.3% | 74% |
+| 2,000 | 2,000 | 0.56 ms | 16.8 ms | 109 ms | 0 | 100% | — |
+| 2,500 | ~2,218 | 214 ms | 256 ms | 334 ms | 16,921 | 98.7% | — |
+| 3,000 | ~2,229 | 215 ms | 256 ms | 327 ms | 46,250 | 100% | — |
+
+0 failed requests at every rate. Every read made exactly one revocation check, and none found a revoked session. Redis used 1–2% CPU and Postgres under 7%.
+
+- **The maximum moved from about 2,650/s (v1) to about 2,230/s, about 16% lower.** The app's core is still the limit. A hit now costs it about 0.45 ms against v1's 0.38 ms; the difference is the revocation check's round trip.
+- **Below the maximum the median is unchanged** (0.55 ms at 1,500/s, against v1's 0.51 ms).
+- **The 1,500/s tails are cache misses arriving together.** In the first run, the copies cached during the 500/s run expired together mid-run (1,010 misses). The rerun started with every copy expired, so 1,000 users missed in the first second and queued for 15 Postgres connections. v1 had the same pattern (p99 21.3 ms at 1,500/s).
+- **6 revocation checks fell back to Postgres at 2,500/s.** Redis was fine; the overloaded app took more than 100 ms to read the reply, so the check counted it as a timeout.
+
+## Redis down
+
+2026-12-29, 23:55–23:57 EST. The app's `REDIS_URL` pointed at Toxiproxy with the proxy disabled, 500/s.
+
+| | p50 | p95 | p99 | Served | Dropped | Revocation fallbacks | Cache errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Users v1 (no check) | 1.57 ms | 1.92 ms | 6.97 ms | 30,002 of 30,002 | 0 | — | 2 per read |
+| Users v2 | 1.63 ms | 2.91 ms | 65.3 ms | 30,000 of 30,000 | 0 | 30,000 (1 per read) | 60,000 (2 per read) |
+
+- 0 failed requests: Postgres answered every revocation check and every profile read.
+- Cache hits and `ok` checks stayed at 0, so the run went through the proxy.
+- About 1 ms slower at p95 than v1, because each read now takes two database sessions (the check, then the profile).
+
+## How to rerun
+
+The same commands as Users v1, with the rates 500 to 3,000. If a run's `max` is about 28–30 s, Docker Desktop's VM froze during it (no requests finish and `docker stats` stops); rerun that rate.
+
+```bash
+for r in 500 1000 1500 2000 2500 3000; do k6 run -e RATE=$r loadtests/users_profile.js | tee /tmp/v2-profile-$r.txt; sleep 30; done
+```
+
+For Redis down, use the Users v1 fault commands, then check the counters: `users_revocation_checks_total{result="fallback"}` should rise by one per read and `users_profile_cache_total{result="hit"}` should not move.

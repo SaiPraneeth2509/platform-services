@@ -27,11 +27,14 @@ async def test_the_right_password_returns_a_token_for_that_user(
     assert response.status_code == 200
     body = response.json()
     assert body["token_type"] == "bearer"
-    assert body["expires_in"] == 3600
+    assert body["expires_in"] == 900
     claims = jwt.decode(body["access_token"], TEST_SECRET, algorithms=["HS256"])
     assert claims["sub"] == user_id
     assert claims["iss"] == "platform-users"
-    assert claims["exp"] - claims["iat"] == 3600
+    assert claims["exp"] - claims["iat"] == 900
+    # A new session each login, and a refresh token for it.
+    assert {"sid", "jti"} <= set(claims)
+    assert len(body["refresh_token"]) == 43
 
 
 async def test_wrong_password_and_unknown_email_get_identical_401s(

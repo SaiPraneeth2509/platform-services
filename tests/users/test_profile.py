@@ -43,7 +43,7 @@ async def test_a_valid_token_for_a_user_that_does_not_exist_returns_401(
     client: AsyncClient,
 ) -> None:
     # Correctly signed, but no row has this ID (a deleted account, say).
-    token = create_access_token(uuid7(), TEST_SECRET)
+    token = create_access_token(uuid7(), uuid7(), TEST_SECRET)
 
     response = await client.get(
         "/v1/users/me", headers={"Authorization": f"Bearer {token}"}

@@ -41,14 +41,15 @@ async def client(
 
 async def _delete_all_users(database_url: str) -> None:
     # Requests commit for real, so remove their rows before the next test.
+    # CASCADE also empties the tables that point to users: sessions and tokens.
     engine = create_async_engine(database_url, poolclass=NullPool)
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE users.users"))
+        await connection.execute(text("TRUNCATE users.users CASCADE"))
     await engine.dispose()
 
 
 async def _delete_all_cached(redis_url: str) -> None:
-    # Cached profiles would outlive the users deleted above.
+    # Cached profiles and revoked sessions would outlive the users deleted above.
     redis = Redis.from_url(redis_url)
     await redis.flushdb()
     await redis.aclose()

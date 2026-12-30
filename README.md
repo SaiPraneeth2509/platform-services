@@ -2,7 +2,7 @@
 
 The common backend services most products need (users, notifications, payments, orders and search), built in Python and grown one release at a time. Each release adds one system design concept, puts it under load until it breaks, and measures the fix.
 
-> **Status:** Users v0: sign-up, login and profile endpoints. The other services are planned.
+> **Status:** Users v2: sign-up, login, logout and profile endpoints, with profile reads cached in Redis. The other services are planned.
 
 ## What this project covers
 
@@ -85,7 +85,7 @@ Grafana also loads three alert rules for the app (restarted, down, memory above 
 
 ## Try the Users API
 
-With the stack running, sign up, log in, and read your profile. The token lasts 60 minutes.
+With the stack running, sign up, log in, and read your profile. The access token lasts 15 minutes.
 
 ```bash
 curl -s -X POST localhost:8000/v1/users -H 'Content-Type: application/json' \
@@ -97,6 +97,17 @@ TOKEN=$(curl -s -X POST localhost:8000/v1/auth/login -H 'Content-Type: applicati
 
 curl -s localhost:8000/v1/users/me -H "Authorization: Bearer $TOKEN"
 ```
+
+Login also returns a `refresh_token`. Swap it for a new pair before the access token runs out, and log out when you're done:
+
+```bash
+curl -s -X POST localhost:8000/v1/auth/refresh -H 'Content-Type: application/json' \
+  -d '{"refresh_token": "<the refresh_token from login>"}'
+
+curl -s -X POST localhost:8000/v1/auth/logout -H "Authorization: Bearer $TOKEN"
+```
+
+Each refresh token works once: using one again ends its session. `POST /v1/auth/logout-all` ends every session of the user.
 
 Change your display name with `PATCH /v1/users/me`. Every endpoint, with request and response shapes, is listed at http://localhost:8000/docs.
 
