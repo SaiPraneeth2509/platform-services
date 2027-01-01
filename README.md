@@ -74,9 +74,11 @@ docker compose -f infra/docker-compose.yml --profile core --profile monitoring u
 | `core` | App | http://localhost:8000 (API docs at `/docs`) |
 | `core` | PostgreSQL | `localhost:5432` (user and database `platform`, password `platform_dev`) |
 | `core` | Redis | `localhost:6379` |
+| `core` | RabbitMQ | `localhost:5672` (AMQP), http://localhost:15672 (management page, `platform` / `platform_dev`) |
+| `core` | Fake email provider | http://localhost:8025 (`/control` and `/stats`; see `fakes/email_provider.py`) |
 | `monitoring` | Prometheus | http://localhost:9090 |
 | `monitoring` | Grafana | http://localhost:3000 (`admin` / `admin`) |
-| `faults` | Toxiproxy | http://localhost:8474 (API), `localhost:15432` (PostgreSQL), `localhost:16379` (Redis) |
+| `faults` | Toxiproxy | http://localhost:8474 (API), `localhost:15432` (PostgreSQL), `localhost:16379` (Redis), `localhost:35672` (RabbitMQ), http://localhost:18025 (fake email provider) |
 
 These are local development logins, and every port is bound to `127.0.0.1`.
 
@@ -119,7 +121,7 @@ docker compose -f infra/docker-compose.yml --profile "*" down
 
 ## Injecting faults
 
-[Toxiproxy](https://github.com/Shopify/toxiproxy) sits in front of PostgreSQL and Redis and can slow or break their connections. Only clients that connect through ports `15432` and `16379` are affected. The app does not use the proxy by default.
+[Toxiproxy](https://github.com/Shopify/toxiproxy) sits in front of PostgreSQL, Redis, RabbitMQ and the fake email provider, and can slow or break their connections. Only clients that connect through ports `15432`, `16379`, `35672` and `18025` are affected. The app does not use the proxy by default.
 
 Start it along with the core services:
 

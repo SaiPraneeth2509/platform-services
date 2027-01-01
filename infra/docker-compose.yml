@@ -27,6 +27,10 @@ services:
       # The profile cache. No depends_on for Redis: the app works without it,
       # only slower.
       REDIS_URL: redis://redis:6379/0
+      # The queue for emails, and where they're sent. No depends_on for either:
+      # the app starts without them, and only the endpoints that need them fail.
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-platform}:${RABBITMQ_PASSWORD:-platform_dev}@rabbitmq:5672//
+      EMAIL_PROVIDER_URL: http://fake-email:8000
     depends_on:
       # Start only after the migrations have finished without errors.
       migrate:
@@ -127,6 +131,66 @@ services:
           cpus: "0.5"
           memory: 256M
 
+  rabbitmq:
+    image: rabbitmq:4.4.2-management # The management page and the Prometheus plugin are on.
+    profiles: [core]
+    # RabbitMQ names its data folder after the host name. Compose's default is
+    # the container ID, which changes with every new container, so the queues
+    # in the volume would seem to vanish.
+    hostname: rabbitmq
+    environment:
+      # Used only on the first start, when the volume is empty. After that the
+      # user lives in RabbitMQ's own data.
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-platform}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-platform_dev}
+    ports:
+      - "127.0.0.1:5672:5672" # AMQP, for publishers and workers
+      - "127.0.0.1:15672:15672" # The management page: http://localhost:15672
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-platform.conf:ro
+    healthcheck:
+      # Passes only once the node is up and accepting AMQP connections.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    # One whole core, for the same reason as the app: Erlang starts one
+    # scheduler per core it may use, and a time quota would pause them all.
+    cpuset: "4"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  # Stands in for an email provider, for tests and load runs
+  # (fakes/email_provider.py). The app's image, with the code mounted rather
+  # than built in, so it never ships.
+  fake-email:
+    image: platform-app:dev
+    pull_policy: never
+    profiles: [core]
+    command: ["uvicorn", "fakes.email_provider:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    ports:
+      - "127.0.0.1:8025:8000" # /control and /stats from your Mac
+    volumes:
+      - ../fakes:/srv/fakes:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    # Its own core, so its waiting and counting never take the app's.
+    cpuset: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
   prometheus:
     image: prom/prometheus:v3.13.3 # 3.13 is a long-term support release
     profiles: [monitoring]
@@ -188,12 +252,18 @@ services:
       - "127.0.0.1:8474:8474" # API
       - "127.0.0.1:15432:15432" # Postgres through the proxy
       - "127.0.0.1:16379:16379" # Redis through the proxy
+      - "127.0.0.1:35672:35672" # RabbitMQ through the proxy
+      - "127.0.0.1:18025:18025" # The fake provider through the proxy
     volumes:
       - ./toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      fake-email:
         condition: service_healthy
     healthcheck:
       # The image has no shell, so this must be CMD, not CMD-SHELL.
@@ -210,5 +280,6 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  rabbitmq-data:
   prometheus-data:
   grafana-data:

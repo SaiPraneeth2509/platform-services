@@ -10,5 +10,17 @@
     "listen": "0.0.0.0:16379",
     "upstream": "redis:6379",
     "enabled": true
+  },
+  {
+    "name": "rabbitmq",
+    "listen": "0.0.0.0:35672",
+    "upstream": "rabbitmq:5672",
+    "enabled": true
+  },
+  {
+    "name": "fake-email",
+    "listen": "0.0.0.0:18025",
+    "upstream": "fake-email:8000",
+    "enabled": true
   }
 ]

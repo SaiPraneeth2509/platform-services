@@ -28,7 +28,11 @@ SESSION_ID = uuid.UUID("01a2c1d0-0000-7000-8000-000000000001")
 async def whoami(redis_url: str) -> AsyncIterator[AsyncClient]:
     app = FastAPI()
     app.state.settings = Settings(
-        database_url="unused", jwt_secret=SECRET, redis_url=redis_url
+        database_url="unused",
+        jwt_secret=SECRET,
+        redis_url=redis_url,
+        rabbitmq_url="unused",
+        email_provider_url="unused",
     )
     app.state.redis = create_redis(redis_url)
     # Never connected: nothing listens on port 1.

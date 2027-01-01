@@ -6,9 +6,12 @@ dependencies = [
     "alembic>=1.20.1",
     "argon2-cffi>=25.1.0",
     "asyncpg>=0.32.0",
+    "celery>=5.7.0",
     "email-validator>=2.4.0",
     "fastapi>=0.168.1",
+    "httpx>=0.29.0",
     "prometheus-client>=0.27.0",
+    "psycopg[binary]>=3.3.11",
     "pyjwt>=2.15.1",
     "redis>=8.2.1",
     "sqlalchemy[asyncio]>=2.1.10",
@@ -19,7 +22,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
     "import-linter>=2.17",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
@@ -48,7 +50,7 @@ select = [
 # --- mypy: type errors ---
 [tool.mypy]
 strict = true
-files = ["app", "loadtests", "migrations", "tests"]
+files = ["app", "fakes", "loadtests", "migrations", "tests"]
 
 # --- pytest ---
 [tool.pytest.ini_options]
