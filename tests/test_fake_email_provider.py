@@ -6,7 +6,6 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
-import uvicorn
 from httpx import ASGITransport, AsyncClient
 
 from fakes import email_provider
@@ -28,22 +27,6 @@ async def provider() -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://fake") as client:
         yield client
-
-
-@pytest.fixture
-async def provider_url() -> AsyncIterator[str]:
-    """The fake on a real port. Only a real connection can be dropped mid-call."""
-    # Port 0: the system picks a free one.
-    config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
-    server = uvicorn.Server(config)
-    task = asyncio.create_task(server.serve())
-    # uvicorn offers only a flag, no event, to say it's listening.
-    while not server.started:  # noqa: ASYNC110
-        await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    await task
 
 
 async def set_control(client: AsyncClient, **settings: object) -> None:
@@ -91,9 +74,9 @@ async def test_it_counts_the_email_between_the_two_waits(
 
 
 async def test_a_caller_gone_during_the_first_wait_sends_nothing(
-    provider_url: str,
+    fake_email_url: str,
 ) -> None:
-    async with AsyncClient(base_url=provider_url) as client:
+    async with AsyncClient(base_url=fake_email_url) as client:
         await set_control(client, accept_delay_ms=500)
         with pytest.raises(httpx.ReadTimeout):
             await client.post("/v1/send", json=EMAIL, timeout=0.2)
@@ -106,9 +89,9 @@ async def test_a_caller_gone_during_the_first_wait_sends_nothing(
 
 
 async def test_a_caller_gone_during_the_second_wait_still_sent_it(
-    provider_url: str,
+    fake_email_url: str,
 ) -> None:
-    async with AsyncClient(base_url=provider_url) as client:
+    async with AsyncClient(base_url=fake_email_url) as client:
         await set_control(client, reply_delay_ms=500)
         with pytest.raises(httpx.ReadTimeout):
             await client.post("/v1/send", json=EMAIL, timeout=0.2)

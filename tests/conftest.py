@@ -1,8 +1,10 @@
 """Fixtures shared by all tests."""
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
+import uvicorn
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
@@ -14,6 +16,7 @@ from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.redis import RedisContainer
 
 from app.main import app
+from fakes import email_provider
 
 MODULES_WITH_MIGRATIONS = ["users"]
 
@@ -90,3 +93,25 @@ async def db(database_url: str) -> AsyncIterator[AsyncConnection]:
         yield connection
         await connection.rollback()
     await engine.dispose()
+
+
+@pytest.fixture
+async def fake_email_url() -> AsyncIterator[str]:
+    """The fake email provider on a real port, with default settings and no
+    counts. A real connection is needed to drop a caller mid-send, and for the
+    app's own HTTP client to reach it."""
+    email_provider.control = email_provider.Control()
+    email_provider.stats = email_provider.Stats()
+    # Port 0: the system picks a free one.
+    config = uvicorn.Config(
+        email_provider.app, host="127.0.0.1", port=0, log_level="warning"
+    )
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve())
+    # uvicorn offers only a flag, no event, to say it's listening.
+    while not server.started:  # noqa: ASYNC110
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    await task
