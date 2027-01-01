@@ -7,6 +7,14 @@ scrape_configs:
     static_configs:
       - targets: ["app:8000"] # The Compose service name.
 
+  # RabbitMQ's Prometheus plugin. /metrics/per-object gives one series per
+  # queue (ready, unacknowledged), which the queue-depth numbers need. The
+  # plain /metrics adds every queue together.
+  - job_name: rabbitmq
+    metrics_path: /metrics/per-object
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
   # Prometheus also scrapes itself, to show its own health.
   - job_name: prometheus
     static_configs:
