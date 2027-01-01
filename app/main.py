@@ -11,6 +11,8 @@ from app.config import load_settings
 from app.db import create_engine, create_sessionmaker
 from app.logging_config import configure_logging
 from app.middleware import log_request
+from app.notifications.provider import create_email_provider
+from app.notifications.router import router as notifications_router
 from app.users.router import router as users_router
 
 configure_logging()
@@ -24,16 +26,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.sessionmaker = create_sessionmaker(engine)
     app.state.redis = create_redis(settings.redis_url)
+    app.state.email_provider = create_email_provider(settings.email_provider_url)
     yield
-    # Close the pooled connections cleanly, so Postgres and Redis aren't left
-    # with dead ones.
+    # Close the pooled connections cleanly, so Postgres, Redis and the email
+    # provider aren't left with dead ones.
     await engine.dispose()
     await app.state.redis.aclose()
+    await app.state.email_provider.client.aclose()
 
 
 app = FastAPI(title="Platform Services", lifespan=lifespan)
 app.middleware("http")(log_request)
 app.include_router(users_router)
+app.include_router(notifications_router)
 
 
 @app.get("/health")

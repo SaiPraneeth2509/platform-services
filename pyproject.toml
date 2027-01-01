@@ -74,6 +74,10 @@ modules = [
     "app.orders",
     "app.search",
 ]
+# The one exception: the notifications router requires a login through the
+# users module's public dependency. Nothing else in notifications may import
+# users, and no module may import users' internals (the third contract).
+ignore_imports = ["app.notifications.router -> app.users.auth"]
 
 [[tool.importlinter.contracts]]
 name = "Shared code does not depend on service modules"
