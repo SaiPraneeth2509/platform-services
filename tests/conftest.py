@@ -26,6 +26,10 @@ async def client(
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("JWT_SECRET", "test-only-" + "x" * 64)
     monkeypatch.setenv("REDIS_URL", redis_url)
+    # Required at startup, but nothing connects to them yet. Port 1 has no
+    # listener, so a test that uses them by mistake fails at once.
+    monkeypatch.setenv("RABBITMQ_URL", "amqp://guest:guest@127.0.0.1:1//")
+    monkeypatch.setenv("EMAIL_PROVIDER_URL", "http://127.0.0.1:1")
     # A crash in an endpoint should come back as a 500, as it would for a real user.
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     # ASGITransport doesn't run startup and shutdown, so run the lifespan here.

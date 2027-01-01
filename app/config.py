@@ -16,6 +16,8 @@ class Settings:
     database_url: str
     jwt_secret: str
     redis_url: str
+    rabbitmq_url: str
+    email_provider_url: str
 
 
 def _require(name: str) -> str:
@@ -40,6 +42,8 @@ def load_settings() -> Settings:
         database_url=_require("DATABASE_URL"),
         jwt_secret=jwt_secret,
         redis_url=_require("REDIS_URL"),
+        rabbitmq_url=_require("RABBITMQ_URL"),
+        email_provider_url=_require("EMAIL_PROVIDER_URL"),
     )
 
 
